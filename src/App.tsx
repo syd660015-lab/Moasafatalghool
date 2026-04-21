@@ -24,7 +24,10 @@ import {
   Copy,
   RefreshCw,
   Eye,
-  Printer
+  Printer,
+  History,
+  RotateCcw,
+  Archive
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { jsPDF } from 'jspdf';
@@ -49,6 +52,7 @@ export default function App() {
       { id: '2', text: 'اشرح قانون نيوتن الثاني للحركة.', unitId: DEFAULT_UNITS[0].id, bloomLevelId: DEFAULT_BLOOM_LEVELS[1].id, type: 'essay', difficulty: 'medium' },
       { id: '3', text: 'احسب التسارع لجسم كتلته 5 كجم وقوة 20 نيوتن.', unitId: DEFAULT_UNITS[0].id, bloomLevelId: DEFAULT_BLOOM_LEVELS[2].id, type: 'objective', subType: 'completion', difficulty: 'medium' },
     ],
+    trash: [],
     selectedQuestionIds: [],
     generatedExams: [],
   });
@@ -58,6 +62,45 @@ export default function App() {
   const [selectedCell, setSelectedCell] = useState<{unitId: string, bloomLevelId: string} | null>(null);
   const [previewExamModel, setPreviewExamModel] = useState<{ id: string; name: string; questionIds: string[] } | null>(null);
   const [formType, setFormType] = useState<'objective' | 'essay'>('objective');
+  const [inlineEditingId, setInlineEditingId] = useState<string | null>(null);
+  const [showTrash, setShowTrash] = useState(false);
+
+  // Persistence: Load from localStorage on mount
+  useEffect(() => {
+    const saved = localStorage.getItem('shajarat_mowasafat_state');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        setState(prev => ({
+          ...prev,
+          ...parsed,
+          // Ensure defaults if missing
+          questions: parsed.questions || prev.questions,
+          trash: parsed.trash || [],
+          units: parsed.units || prev.units,
+          bloomLevels: parsed.bloomLevels || prev.bloomLevels
+        }));
+      } catch (e) {
+        console.error('Failed to load saved state', e);
+      }
+    }
+  }, []);
+
+  // Persistence: Save to localStorage on state changes
+  useEffect(() => {
+    const stateToSave = {
+      subjectName: state.subjectName,
+      totalMarks: state.totalMarks,
+      totalQuestions: state.totalQuestions,
+      model: state.model,
+      units: state.units,
+      bloomLevels: state.bloomLevels,
+      hybridRatio: state.hybridRatio,
+      questions: state.questions,
+      trash: state.trash
+    };
+    localStorage.setItem('shajarat_mowasafat_state', JSON.stringify(stateToSave));
+  }, [state.subjectName, state.totalMarks, state.totalQuestions, state.model, state.units, state.bloomLevels, state.hybridRatio, state.questions, state.trash]);
 
   useEffect(() => {
     if (editingQuestion) {
@@ -137,7 +180,17 @@ export default function App() {
   };
 
   const removeUnit = (id: string) => {
-    setState(prev => ({ ...prev, units: prev.units.filter(u => u.id !== id) }));
+    if (window.confirm('بعد حذف الوحدة، ستنتقل جميع الأسئلة المرتبطة بها إلى سلة المهملات. هل أنت متأكد؟')) {
+      setState(prev => {
+        const questionsToTrash = prev.questions.filter(q => q.unitId === id);
+        return {
+          ...prev,
+          units: prev.units.filter(u => u.id !== id),
+          questions: prev.questions.filter(q => q.unitId !== id),
+          trash: [...questionsToTrash, ...prev.trash]
+        };
+      });
+    }
   };
 
   const updateUnit = (id: string, field: keyof StudyUnit, value: any) => {
@@ -170,7 +223,42 @@ export default function App() {
   };
 
   const removeQuestion = (id: string) => {
-    setState(prev => ({ ...prev, questions: prev.questions.filter(q => q.id !== id) }));
+    setState(prev => {
+      const questionToMove = prev.questions.find(q => q.id === id);
+      if (!questionToMove) return prev;
+      return {
+        ...prev,
+        questions: prev.questions.filter(q => q.id !== id),
+        trash: [questionToMove, ...prev.trash]
+      };
+    });
+  };
+
+  const restoreQuestion = (id: string) => {
+    setState(prev => {
+      const questionToRestore = prev.trash.find(q => q.id === id);
+      if (!questionToRestore) return prev;
+      return {
+        ...prev,
+        trash: prev.trash.filter(q => q.id !== id),
+        questions: [questionToRestore, ...prev.questions]
+      };
+    });
+  };
+
+  const permanentlyDeleteQuestion = (id: string) => {
+    if (window.confirm('هل أنت متأكد من حذف هذا السؤال نهائياً؟ لا يمكن التراجع عن هذه الخطوة.')) {
+      setState(prev => ({
+        ...prev,
+        trash: prev.trash.filter(q => q.id !== id)
+      }));
+    }
+  };
+
+  const emptyTrash = () => {
+    if (window.confirm('هل أنت متأكد من مسح سلة المهملات بالكامل؟ لا يمكن التراجع عن هذه الخطوة.')) {
+      setState(prev => ({ ...prev, trash: [] }));
+    }
   };
 
   const updateQuestion = (q: Question) => {
@@ -987,7 +1075,20 @@ export default function App() {
                     <Layout size={18} /> الأسئلة المحفوظة ({state.questions.length})
                   </h2>
                   <div className="flex gap-2">
-                    {state.questions.length > 0 && (
+                    <button 
+                      onClick={() => setShowTrash(!showTrash)}
+                      className={cn(
+                        "text-[10px] font-black px-3 py-1.5 border-2 border-slate-900 shadow-bento-active hover:translate-x-[-1px] hover:translate-y-[-1px] transition-all flex items-center gap-1.5 relative",
+                        showTrash ? "bg-slate-900 text-white" : "bg-white text-slate-900"
+                      )}
+                    >
+                      <History size={14} /> 
+                      {showTrash ? 'العودة للبنك' : 'سلة المهملات'}
+                      {!showTrash && state.trash.length > 0 && (
+                        <span className="absolute -top-1 -left-1 w-2.5 h-2.5 bg-red-600 border-2 border-white rounded-full animate-pulse" />
+                      )}
+                    </button>
+                    {!showTrash && state.questions.length > 0 && (
                       <button 
                         onClick={exportBankToExcel}
                         className="text-[10px] font-black bg-emerald-600 text-white px-3 py-1.5 border-2 border-slate-900 shadow-bento-active hover:translate-x-[-1px] hover:translate-y-[-1px] transition-all flex items-center gap-1.5"
@@ -1004,7 +1105,57 @@ export default function App() {
 
               <div className="flex-1 overflow-auto custom-scrollbar p-6 bg-slate-50">
                 <div className="grid grid-cols-1 gap-4">
-                  {state.questions.length === 0 ? (
+                  {showTrash ? (
+                    state.trash.length === 0 ? (
+                      <div className="text-center py-20 border-4 border-dashed border-slate-200">
+                        <p className="font-black text-slate-300 uppercase tracking-widest text-xs">سلة المهملات فارغة</p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex justify-between items-center mb-2 px-2">
+                          <p className="text-[10px] font-black text-slate-400 uppercase">الأسئلة المحذوفة مؤقتاً</p>
+                          <button 
+                            onClick={emptyTrash}
+                            className="text-[9px] font-black text-red-600 hover:underline uppercase"
+                          >
+                            تفريغ السلة نهائياً
+                          </button>
+                        </div>
+                        {state.trash.map(q => (
+                          <div key={q.id} className="bg-slate-100 border-2 border-slate-300 p-4 shadow-sm flex justify-between items-start gap-4">
+                            <div className="flex-1 opacity-60">
+                              <div className="flex gap-2 mb-2">
+                                <span className="text-[8px] font-black bg-slate-400 text-white px-1 py-0.5 rounded uppercase">
+                                  {state.units.find(u => u.id === q.unitId)?.name}
+                                </span>
+                                <span className="text-[8px] font-black bg-slate-400 text-white px-1 py-0.5 rounded uppercase">
+                                  {state.bloomLevels.find(l => l.id === q.bloomLevelId)?.name}
+                                </span>
+                              </div>
+                              <p className="text-sm font-bold text-slate-600 leading-relaxed italic line-through">{q.text}</p>
+                            </div>
+                            <div className="flex gap-2">
+                              <button 
+                                onClick={() => restoreQuestion(q.id)}
+                                className="p-2 text-indigo-600 hover:bg-indigo-50 transition-all rounded"
+                                title="استعادة"
+                              >
+                                <RotateCcw size={16} />
+                              </button>
+                              <button 
+                                onClick={() => permanentlyDeleteQuestion(q.id)}
+                                className="p-2 text-red-600 hover:bg-red-50 transition-all rounded"
+                                title="حذف نهائي"
+                              >
+                                <Trash2 size={16} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </>
+                    )
+                  ) : (
+                    state.questions.length === 0 ? (
                     <div className="text-center py-20 border-4 border-dashed border-slate-200 flex flex-col items-center justify-center gap-4">
                       <p className="font-black text-slate-300 uppercase tracking-widest">البنك فارغ حالياً</p>
                       <button 
@@ -1039,29 +1190,63 @@ export default function App() {
                               {q.difficulty === 'easy' ? 'سهل' : q.difficulty === 'medium' ? 'متوسط' : 'صعب'}
                             </span>
                           </div>
-                          <p className="text-sm font-bold text-slate-800 leading-relaxed">{q.text}</p>
+                          {inlineEditingId === q.id ? (
+                            <textarea
+                              defaultValue={q.text}
+                              autoFocus
+                              onBlur={(e) => {
+                                const newText = e.target.value;
+                                if (newText !== q.text) {
+                                  updateQuestion({ ...q, text: newText });
+                                }
+                                setInlineEditingId(null);
+                              }}
+                              className="w-full bg-slate-50 border-2 border-indigo-500 p-2 text-sm font-bold outline-none"
+                              rows={3}
+                            />
+                          ) : (
+                            <p 
+                              className="text-sm font-bold text-slate-800 leading-relaxed cursor-pointer hover:text-indigo-600 transition-colors"
+                              onClick={() => setInlineEditingId(q.id)}
+                            >
+                              {q.text}
+                            </p>
+                          )}
                         </div>
                         <div className="flex gap-2">
-                          <button 
-                            onClick={() => setEditingQuestion(q)}
-                            className="p-2 text-slate-300 hover:text-amber-600 transition-colors"
-                            title="تعديل"
-                          >
-                            <Edit3 size={16} />
-                          </button>
-                          <button 
-                            onClick={() => removeQuestion(q.id)}
-                            className="p-2 text-slate-300 hover:text-red-600 transition-colors"
-                            title="حذف"
-                          >
-                            <Trash2 size={16} />
-                          </button>
+                          {inlineEditingId === q.id ? (
+                            <button 
+                              onClick={() => setInlineEditingId(null)}
+                              className="p-2 text-indigo-600 hover:bg-indigo-50 rounded"
+                              title="حفظ"
+                            >
+                              <Check size={16} />
+                            </button>
+                          ) : (
+                            <>
+                              <button 
+                                onClick={() => setEditingQuestion(q)}
+                                className="p-2 text-slate-300 hover:text-amber-600 transition-colors"
+                                title="تعديل تفصيلي"
+                              >
+                                <Edit3 size={16} />
+                              </button>
+                              <button 
+                                onClick={() => removeQuestion(q.id)}
+                                className="p-2 text-slate-300 hover:text-red-600 transition-colors"
+                                title="حذف"
+                              >
+                                <Trash2 size={16} />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     ))
-                  )}
-                </div>
+                  )
+                )}
               </div>
+            </div>
             </section>
           </motion.main>
         ) : activeTab === 'exams' ? (

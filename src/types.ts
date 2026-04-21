@@ -34,6 +34,7 @@ export interface AppState {
   bloomLevels: BloomLevel[];
   hybridRatio: number;
   questions: Question[]; // The question bank
+  trash: Question[]; // The trash bin for soft-deleted questions
   selectedQuestionIds: string[]; // IDs of questions selected for the current exam
   generatedExams: { id: string; name: string; questionIds: string[] }[];
 }
